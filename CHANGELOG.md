@@ -2,7 +2,7 @@
 
 All notable changes to BatteryLens. Versioning follows [Semantic Versioning](https://semver.org/); the version lives in `Directory.Build.props`.
 
-## [1.2.1] - Unreleased
+## [1.2.1] - 2026-12-27
 
 ### Fixed
 - **Values that Windows does not report are no longer invented.** A missing reading used to show a built-in number (54,000 mWh, 85 cycles, 11.4 V and others) and counted towards the health figure, the verdict and the report. It now reads "Not reported", and without both capacities the app gives no verdict.
