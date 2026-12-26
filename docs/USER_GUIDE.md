@@ -25,7 +25,7 @@ Battery health is *full-charge capacity ÷ design capacity*. Around 80 % is when
 4. Open BatteryLens again; the gauge verdict should have cleared.
 
 ## Exporting a report
-Press **Export report**. BatteryLens saves a styled HTML report to your Desktop that you can send to a customer or attach to a ticket. Reports contain the verdicts, measurements and checks.
+Press **Export report**. BatteryLens saves a styled HTML report to your Desktop that you can send to a customer or attach to a ticket. Reports contain the verdicts, measurements and checks. The name of the computer is left out unless you tick **Include this name in exported reports** on the System page.
 
 
 ## Problems

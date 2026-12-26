@@ -2,7 +2,7 @@
 #define AppName "BatteryLens"
 #define AppFullName "BatteryLens - Laptop Battery Health & Capacity Analyzer"
 #ifndef AppVersion
-  #define AppVersion "1.2.0"
+  #define AppVersion "1.2.1"
 #endif
 #define StageDir "..\dist\stage"
 

@@ -1,4 +1,5 @@
 using System;
+using BatteryLens.Services;
 
 namespace BatteryLens.Models;
 
@@ -98,6 +99,7 @@ public class BatteryPreset
                     IsAcOnline = true, // Plugged in
                     IsCharging = false, // But not charging!
                     IsDischarging = true, // Still draining on AC
+                    AcDrainReadings = DiagnosticEngine.ConfirmedDrainReadings,
                     BatteryStatusString = "AC Connected - Not Charging (Defective Supply)",
                     VoltageMillivolts = 10800,
                     ChargeRateMilliwatts = 0, // Zero charge rate

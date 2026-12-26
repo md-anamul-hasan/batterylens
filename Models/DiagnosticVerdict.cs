@@ -7,7 +7,9 @@ public enum DiagnosticVerdict
     ReplaceCharger,
     UpgradeOrServicePc,
     NeedsCalibration,
-    NoBatteryDetected
+    NoBatteryDetected,
+    PluggedInNotCharging,
+    NotEnoughData
 }
 
 public enum UrgencyLevel

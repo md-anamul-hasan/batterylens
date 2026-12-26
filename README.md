@@ -61,7 +61,8 @@ Directory.Build.props  single source of the product version
 ## Known limitations
 
 - Desktop PCs and most VMs have no battery; BatteryLens says so and offers the simulator instead.
-- Some laptops do not expose design capacity or cycle count through Windows, so those fields can be blank.
+- Some laptops do not expose design capacity or cycle count through Windows, so those fields read "Not reported". Without both capacities the app gives no verdict.
+- BatteryLens cannot measure a charger or a power supply directly. It judges a charger only by whether the battery keeps draining while plugged in.
 - Windows 10 (21H2+) and Windows 11, 64-bit only.
 
 ## License
