@@ -124,6 +124,9 @@ public class MainViewModel : ViewModelBase
         set => SetProperty(ref _battery, value);
     }
 
+    /// <summary>Off by default: reports are meant to be handed to other people.</summary>
+    public bool IncludeComputerNameInReport { get; set; }
+
     public DiagnosticRecommendation Recommendation
     {
         get => _recommendation;
@@ -338,7 +341,7 @@ public class MainViewModel : ViewModelBase
                 }
                 else
                 {
-                    ShowBanner($"Audited laptop battery: {Battery.HealthPercentage:F0}% health, {Battery.CycleCount} cycles logged.", "Success");
+                    ShowBanner(Battery.HealthPercentage is { } health ? $"Audited laptop battery: {health:F0}% health." : "Audited laptop battery. Windows does not report its capacity.", "Success");
                 }
             }
         }
@@ -378,13 +381,13 @@ public class MainViewModel : ViewModelBase
 
     private void RecordHistoryPoint(BatteryInfo battery)
     {
-        if (IsSimulationMode || !battery.HasPhysicalBattery) return;
+        if (IsSimulationMode || !battery.HasPhysicalBattery || battery.ChargePercentage is not { } percentage) return;
 
         var point = new BatteryHistoryPoint
         {
             Timestamp = DateTime.Now,
-            CapacityMwh = Math.Round(battery.CurrentCapacityMwh, 0),
-            Percentage = Math.Round(battery.ChargePercentage, 1),
+            CapacityMwh = battery.CurrentCapacityMwh,
+            Percentage = Math.Round(percentage, 1),
             IsCharging = battery.IsCharging
         };
 
@@ -429,14 +432,14 @@ public class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(RecentHistorySummary));
 
         // Sync slider values
-        _simDesignCapacity = copy.DesignCapacityMwh;
-        _simFullChargeCapacity = copy.FullChargeCapacityMwh;
-        _simCurrentCapacity = copy.CurrentCapacityMwh;
-        _simCycleCount = copy.CycleCount;
-        _simIsAcOnline = copy.IsAcOnline;
+        _simDesignCapacity = copy.DesignCapacityMwh ?? _simDesignCapacity;
+        _simFullChargeCapacity = copy.FullChargeCapacityMwh ?? _simFullChargeCapacity;
+        _simCurrentCapacity = copy.CurrentCapacityMwh ?? _simCurrentCapacity;
+        _simCycleCount = copy.CycleCount ?? _simCycleCount;
+        _simIsAcOnline = copy.IsAcOnline == true;
         _simIsCharging = copy.IsCharging;
-        _simRateWatts = copy.RateWatts;
-        _simVoltage = copy.VoltageVolts;
+        _simRateWatts = copy.RateWatts ?? _simRateWatts;
+        _simVoltage = copy.VoltageVolts ?? _simVoltage;
         _simModelName = copy.ModelName;
 
         OnPropertyChanged(nameof(SimDesignCapacity));
@@ -501,7 +504,8 @@ public class MainViewModel : ViewModelBase
             IsDischarging = !_simIsAcOnline,
             BatteryStatusString = _simIsAcOnline ? (_simIsCharging ? "Charging" : "AC Connected - Not Charging") : "Discharging",
             VoltageMillivolts = _simVoltage * 1000,
-            ChargeRateMilliwatts = (_simIsCharging ? 1 : -1) * (_simRateWatts * 1000),
+            // On AC without charging, no power flows into or out of the battery
+            ChargeRateMilliwatts = _simIsAcOnline && !_simIsCharging ? 0 : (_simIsCharging ? 1 : -1) * (_simRateWatts * 1000),
             EstimatedRemainingRunTime = _simRateWatts > 0 ? TimeSpan.FromHours(_simCurrentCapacity / (_simRateWatts * 1000.0)) : TimeSpan.FromHours(4),
             EstimatedTimeToFullCharge = _simIsCharging && _simRateWatts > 0 ? TimeSpan.FromHours((_simFullChargeCapacity - _simCurrentCapacity) / (_simRateWatts * 1000.0)) : null,
             TemperatureCelsius = 31.5,
@@ -516,7 +520,7 @@ public class MainViewModel : ViewModelBase
     {
         try
         {
-            string path = await ReportExporter.ExportHtmlReportAsync(Battery, Recommendation, SystemInfo);
+            string path = await ReportExporter.ExportHtmlReportAsync(Battery, Recommendation, SystemInfo, IncludeComputerNameInReport);
             ShowBanner($"Diagnostic Report exported to Desktop: {Path.GetFileName(path)}", "Success");
             OpenFile(path);
         }

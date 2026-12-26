@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Management;
@@ -33,224 +35,33 @@ public class BatteryHardwareReader
             ReadActivePowerPlan(sys);
 
             // 3. Audit Battery / UPS Subsystem via Win32 Native API
-            bool nativeSuccess = NativeMethods.GetSystemPowerStatus(out var status);
-            if (nativeSuccess)
+            ReadPowerStatus(bat);
+
+            // 4. root\wmi reports measured capacities; Win32_Battery and powercfg fill what it leaves out
+            var wmiPacks = ReadWmiPacks();
+            var cimPacks = ReadCimPacks(bat);
+            if (wmiPacks.Count + cimPacks.Count > 0) bat.HasPhysicalBattery = true;
+
+            if (bat.HasPhysicalBattery)
             {
-                if (status.BatteryFlag == 128 || (status.ACLineStatus == 1 && status.BatteryFlag == 255 && status.BatteryLifePercent == 255))
+                if (wmiPacks.Count > 0) bat.UsePacks(wmiPacks);
+                foreach (var pack in wmiPacks.Take(1)) bat.FillName(pack);
+                bat.FillMissing(cimPacks);
+
+                if (bat.CycleCount is null || bat.DesignCapacityMwh is null || bat.FullChargeCapacityMwh is null)
                 {
-                    // No system battery reported by kernel
-                    bat.HasPhysicalBattery = false;
-                    bat.IsAcOnline = true;
-                    bat.BatteryStatusString = "Direct AC Grid (No Battery)";
+                    bat.FillMissing(ReadPowercfgPacks());
                 }
-                else
-                {
-                    bat.HasPhysicalBattery = true;
-                    bat.IsAcOnline = status.ACLineStatus == 1;
-                    bat.IsCharging = (status.BatteryFlag & 8) != 0;
-                    bat.IsDischarging = !bat.IsCharging && !bat.IsAcOnline;
-
-                    if (status.BatteryLifeTime > 0)
-                    {
-                        bat.EstimatedRemainingRunTime = TimeSpan.FromSeconds(status.BatteryLifeTime);
-                    }
-                }
-            }
-
-            // 4. Query WMI root\cimv2 Win32_Battery
-            bool foundCimBattery = false;
-            try
-            {
-                using var searcher = new ManagementObjectSearcher("SELECT * FROM Win32_Battery");
-                using var collection = searcher.Get();
-
-                foreach (ManagementObject obj in collection)
-                {
-                    foundCimBattery = true;
-                    bat.HasPhysicalBattery = true;
-
-                    bat.DeviceName = obj["Name"]?.ToString() ?? bat.DeviceName;
-                    bat.Manufacturer = obj["Manufacturer"]?.ToString() ?? bat.Manufacturer;
-                    bat.SerialNumber = obj["DeviceID"]?.ToString() ?? bat.SerialNumber;
-
-                    if (obj["Chemistry"] != null)
-                    {
-                        int chem = Convert.ToInt32(obj["Chemistry"]);
-                        bat.Chemistry = chem switch
-                        {
-                            1 => "Other",
-                            2 => "Unknown",
-                            3 => "Lead Acid",
-                            4 => "Nickel Cadmium",
-                            5 => "Nickel Metal Hydride",
-                            6 => "Lithium-ion",
-                            7 => "Zinc air",
-                            8 => "Lithium Polymer",
-                            _ => "Lithium-ion"
-                        };
-                    }
-
-                    if (obj["DesignCapacity"] != null && Convert.ToDouble(obj["DesignCapacity"]) > 0)
-                    {
-                        bat.DesignCapacityMwh = Convert.ToDouble(obj["DesignCapacity"]);
-                    }
-
-                    if (obj["FullChargeCapacity"] != null && Convert.ToDouble(obj["FullChargeCapacity"]) > 0)
-                    {
-                        bat.FullChargeCapacityMwh = Convert.ToDouble(obj["FullChargeCapacity"]);
-                    }
-
-                    if (obj["EstimatedChargeRemaining"] != null)
-                    {
-                        double percent = Convert.ToDouble(obj["EstimatedChargeRemaining"]);
-                        bat.CurrentCapacityMwh = bat.FullChargeCapacityMwh * (percent / 100.0);
-                    }
-
-                    if (obj["EstimatedRunTime"] != null)
-                    {
-                        uint runTimeMin = Convert.ToUInt32(obj["EstimatedRunTime"]);
-                        if (runTimeMin > 0 && runTimeMin < 71155)
-                        {
-                            bat.EstimatedRemainingRunTime = TimeSpan.FromMinutes(runTimeMin);
-                        }
-                    }
-
-                    if (obj["BatteryStatus"] != null)
-                    {
-                        int bStatus = Convert.ToInt32(obj["BatteryStatus"]);
-                        bat.BatteryStatusString = bStatus switch
-                        {
-                            1 => "Discharging",
-                            2 => "Connected and charging",
-                            3 => "Fully Charged",
-                            4 => "Low",
-                            5 => "Critical",
-                            6 => "Charging",
-                            7 => "Charging and High",
-                            8 => "Charging and Low",
-                            9 => "Charging and Critical",
-                            10 => "Undefined",
-                            11 => "Partially Charged",
-                            _ => "Normal"
-                        };
-                    }
-                    break;
-                }
-            }
-            catch { }
-
-            // 5. Query root\wmi for high-precision ACPI Battery metrics if physical battery exists
-            if (foundCimBattery || bat.HasPhysicalBattery)
-            {
-                try
-                {
-                    var scope = new ManagementScope(@"\\.\root\wmi");
-                    scope.Connect();
-
-                    // Static Data
-                    using (var searcher = new ManagementObjectSearcher(scope, new ObjectQuery("SELECT * FROM BatteryStaticData")))
-                    using (var collection = searcher.Get())
-                    {
-                        foreach (ManagementObject obj in collection)
-                        {
-                            if (obj["DesignedCapacity"] != null && Convert.ToDouble(obj["DesignedCapacity"]) > 0)
-                            {
-                                bat.DesignCapacityMwh = Convert.ToDouble(obj["DesignedCapacity"]);
-                            }
-                            if (obj["DeviceName"] != null)
-                            {
-                                bat.ModelName = obj["DeviceName"].ToString() ?? bat.ModelName;
-                            }
-                            if (obj["ManufactureName"] != null)
-                            {
-                                bat.Manufacturer = obj["ManufactureName"].ToString() ?? bat.Manufacturer;
-                            }
-                            if (obj["SerialNumber"] != null)
-                            {
-                                bat.SerialNumber = obj["SerialNumber"].ToString() ?? bat.SerialNumber;
-                            }
-                            break;
-                        }
-                    }
-
-                    // Full Charged Capacity
-                    using (var searcher = new ManagementObjectSearcher(scope, new ObjectQuery("SELECT * FROM BatteryFullChargedCapacity")))
-                    using (var collection = searcher.Get())
-                    {
-                        foreach (ManagementObject obj in collection)
-                        {
-                            if (obj["FullChargedCapacity"] != null && Convert.ToDouble(obj["FullChargedCapacity"]) > 0)
-                            {
-                                bat.FullChargeCapacityMwh = Convert.ToDouble(obj["FullChargedCapacity"]);
-                            }
-                            break;
-                        }
-                    }
-
-                    // Cycle Count
-                    using (var searcher = new ManagementObjectSearcher(scope, new ObjectQuery("SELECT * FROM BatteryCycleCount")))
-                    using (var collection = searcher.Get())
-                    {
-                        foreach (ManagementObject obj in collection)
-                        {
-                            if (obj["CycleCount"] != null)
-                            {
-                                bat.CycleCount = Convert.ToInt32(obj["CycleCount"]);
-                            }
-                            break;
-                        }
-                    }
-
-                    // Battery Status
-                    using (var searcher = new ManagementObjectSearcher(scope, new ObjectQuery("SELECT * FROM BatteryStatus")))
-                    using (var collection = searcher.Get())
-                    {
-                        foreach (ManagementObject obj in collection)
-                        {
-                            if (obj["RemainingCapacity"] != null && Convert.ToDouble(obj["RemainingCapacity"]) > 0)
-                            {
-                                bat.CurrentCapacityMwh = Convert.ToDouble(obj["RemainingCapacity"]);
-                            }
-                            if (obj["Voltage"] != null && Convert.ToDouble(obj["Voltage"]) > 0)
-                            {
-                                bat.VoltageMillivolts = Convert.ToDouble(obj["Voltage"]);
-                            }
-                            if (obj["ChargeRate"] != null)
-                            {
-                                bat.ChargeRateMilliwatts = Convert.ToDouble(obj["ChargeRate"]);
-                            }
-                            if (obj["Charging"] != null)
-                            {
-                                bat.IsCharging = Convert.ToBoolean(obj["Charging"]);
-                            }
-                            if (obj["Discharging"] != null)
-                            {
-                                bat.IsDischarging = Convert.ToBoolean(obj["Discharging"]);
-                            }
-                            if (obj["PowerOnline"] != null)
-                            {
-                                bat.IsAcOnline = Convert.ToBoolean(obj["PowerOnline"]);
-                            }
-                            break;
-                        }
-                    }
-                }
-                catch { }
-
-                // Try enriching with powercfg XML if cycle count or design capacity is missing
-                if (bat.CycleCount <= 0 || bat.DesignCapacityMwh <= 0)
-                {
-                    TryEnrichFromPowercfgXml(bat);
-                }
+                bat.CountAcDrain();
             }
 
             // Check if there is an external UPS connected
             CheckForUpsDevice(sys, bat);
 
             // Desktop vs Laptop Data Source description
-            if (!foundCimBattery && !bat.HasPhysicalBattery)
+            if (!bat.HasPhysicalBattery)
             {
-                bat.HasPhysicalBattery = false;
+                sys.PowerDeliverySource = "Mains power (no battery)";
                 bat.DeviceName = "Continuous AC Grid Line";
                 bat.Manufacturer = sys.Manufacturer;
                 bat.ModelName = sys.MotherboardProduct;
@@ -259,6 +70,7 @@ public class BatteryHardwareReader
             }
             else
             {
+                sys.PowerDeliverySource = bat.IsAcOnline switch { true => "AC adapter", false => "Battery", null => "Unknown" };
                 bat.DataSource = "Windows ACPI & WMI Subsystem";
             }
 
@@ -278,135 +90,28 @@ public class BatteryHardwareReader
             try
             {
                 // 1. Fast Native Kernel Power API (direct unmanaged call, ~0ms)
-                bool nativeSuccess = NativeMethods.GetSystemPowerStatus(out var status);
-                if (nativeSuccess)
-                {
-                    if (status.BatteryFlag == 128 || (status.ACLineStatus == 1 && status.BatteryFlag == 255 && status.BatteryLifePercent == 255))
-                    {
-                        bat.HasPhysicalBattery = false;
-                        bat.IsAcOnline = true;
-                        bat.BatteryStatusString = "Direct AC Grid (No Battery)";
-                        bat.LastUpdated = DateTime.Now;
-                        return true;
-                    }
+                ReadPowerStatus(bat);
 
-                    bat.HasPhysicalBattery = true;
-                    bat.IsAcOnline = status.ACLineStatus == 1;
-                    bat.IsCharging = (status.BatteryFlag & 8) != 0;
-                    bat.IsDischarging = !bat.IsCharging && !bat.IsAcOnline;
-
-                    if (status.BatteryLifeTime > 0)
-                    {
-                        bat.EstimatedRemainingRunTime = TimeSpan.FromSeconds(status.BatteryLifeTime);
-                    }
-                }
-
-                // 2. Query root\wmi BatteryStatus for high-precision live ACPI electrical measurements
+                // 2. Live ACPI electrical measurements
                 if (bat.HasPhysicalBattery)
                 {
-                    bool wmiSuccess = false;
-                    try
+                    if (bat.Packs.Count > 0 && bat.Packs.All(p => p.InstanceName != null))
                     {
-                        var scope = new ManagementScope(@"\\.\root\wmi");
-                        scope.Connect();
-
-                        using var searcher = new ManagementObjectSearcher(scope, new ObjectQuery("SELECT RemainingCapacity, Voltage, ChargeRate, Charging, Discharging, PowerOnline FROM BatteryStatus"));
-                        using var collection = searcher.Get();
-
-                        foreach (ManagementObject obj in collection)
-                        {
-                            wmiSuccess = true;
-                            if (obj["RemainingCapacity"] != null && Convert.ToDouble(obj["RemainingCapacity"]) > 0)
-                            {
-                                bat.CurrentCapacityMwh = Convert.ToDouble(obj["RemainingCapacity"]);
-                            }
-                            if (obj["Voltage"] != null && Convert.ToDouble(obj["Voltage"]) > 0)
-                            {
-                                bat.VoltageMillivolts = Convert.ToDouble(obj["Voltage"]);
-                            }
-                            if (obj["ChargeRate"] != null)
-                            {
-                                bat.ChargeRateMilliwatts = Convert.ToDouble(obj["ChargeRate"]);
-                            }
-                            if (obj["Charging"] != null)
-                            {
-                                bat.IsCharging = Convert.ToBoolean(obj["Charging"]);
-                            }
-                            if (obj["Discharging"] != null)
-                            {
-                                bat.IsDischarging = Convert.ToBoolean(obj["Discharging"]);
-                            }
-                            if (obj["PowerOnline"] != null)
-                            {
-                                bat.IsAcOnline = Convert.ToBoolean(obj["PowerOnline"]);
-                            }
-                            break;
-                        }
+                        // A pack that is not reported this time must not keep its old reading
+                        foreach (var pack in bat.Packs) pack.ClearStatus();
+                        ReadWmiStatus(name => bat.Packs.Find(p => string.Equals(p.InstanceName, name, StringComparison.OrdinalIgnoreCase)));
+                        bat.UsePackStatus();
                     }
-                    catch { }
-
-                    // Fallback to Win32_Battery dynamic fields if root\wmi was inaccessible
-                    if (!wmiSuccess)
+                    else
                     {
-                        try
-                        {
-                            using var searcher = new ManagementObjectSearcher("SELECT EstimatedChargeRemaining, EstimatedRunTime, BatteryStatus FROM Win32_Battery");
-                            using var collection = searcher.Get();
-
-                            foreach (ManagementObject obj in collection)
-                            {
-                                if (obj["EstimatedChargeRemaining"] != null && bat.FullChargeCapacityMwh > 0)
-                                {
-                                    double percent = Convert.ToDouble(obj["EstimatedChargeRemaining"]);
-                                    bat.CurrentCapacityMwh = bat.FullChargeCapacityMwh * (percent / 100.0);
-                                }
-
-                                if (obj["EstimatedRunTime"] != null)
-                                {
-                                    uint runTimeMin = Convert.ToUInt32(obj["EstimatedRunTime"]);
-                                    if (runTimeMin > 0 && runTimeMin < 71155)
-                                    {
-                                        bat.EstimatedRemainingRunTime = TimeSpan.FromMinutes(runTimeMin);
-                                    }
-                                }
-
-                                if (obj["BatteryStatus"] != null)
-                                {
-                                    int bStatus = Convert.ToInt32(obj["BatteryStatus"]);
-                                    bat.BatteryStatusString = bStatus switch
-                                    {
-                                        1 => "Discharging",
-                                        2 => "Connected and charging",
-                                        3 => "Fully Charged",
-                                        4 => "Low",
-                                        5 => "Critical",
-                                        6 => "Charging",
-                                        7 => "Charging and High",
-                                        8 => "Charging and Low",
-                                        9 => "Charging and Critical",
-                                        10 => "Undefined",
-                                        11 => "Partially Charged",
-                                        _ => "Normal"
-                                    };
-                                }
-                                break;
-                            }
-                        }
-                        catch { }
+                        ReadCimPacks(bat);
                     }
 
-                    // Update human-readable status string if not already assigned by CIM
-                    if (string.IsNullOrEmpty(bat.BatteryStatusString) || bat.BatteryStatusString == "Normal")
+                    if (bat.BatteryStatusString is BatteryInfo.NotReported or "Normal")
                     {
-                        if (bat.IsAcOnline)
-                        {
-                            bat.BatteryStatusString = bat.IsCharging ? "Charging" : (bat.ChargePercentage >= 99 ? "Fully Charged (AC Connected)" : "AC Connected - Idle");
-                        }
-                        else
-                        {
-                            bat.BatteryStatusString = "Discharging";
-                        }
+                        bat.BatteryStatusString = DescribeStatus(bat);
                     }
+                    bat.CountAcDrain();
                 }
 
                 bat.LastUpdated = DateTime.Now;
@@ -418,6 +123,165 @@ public class BatteryHardwareReader
             }
         });
     }
+
+    private static void ReadPowerStatus(BatteryInfo bat)
+    {
+        if (!NativeMethods.GetSystemPowerStatus(out var status)) return;
+
+        if (status.BatteryFlag == 128 || (status.ACLineStatus == 1 && status.BatteryFlag == 255 && status.BatteryLifePercent == 255))
+        {
+            // No system battery reported by kernel
+            bat.HasPhysicalBattery = false;
+            bat.IsAcOnline = true;
+            bat.BatteryStatusString = "Direct AC Grid (No Battery)";
+            return;
+        }
+
+        bat.HasPhysicalBattery = true;
+        bat.IsAcOnline = status.ACLineStatus switch { 0 => false, 1 => true, _ => null };
+        bat.IsCharging = status.BatteryFlag != 255 && (status.BatteryFlag & 8) != 0;
+        bat.IsDischarging = !bat.IsCharging && bat.IsAcOnline == false;
+        bat.ReportedChargePercentage = status.BatteryLifePercent <= 100 ? status.BatteryLifePercent : null;
+        bat.EstimatedRemainingRunTime = status.BatteryLifeTime > 0 ? TimeSpan.FromSeconds(status.BatteryLifeTime) : null;
+    }
+
+    private static string DescribeStatus(BatteryInfo bat) => bat.IsAcOnline switch
+    {
+        true when bat.IsCharging => "Charging",
+        true => bat.ChargePercentage >= 99 ? "Fully Charged (AC Connected)" : "AC Connected - Idle",
+        false => "Discharging",
+        null => BatteryInfo.NotReported
+    };
+
+    /// <summary>Reads the root\wmi battery classes. Each class is read on its own, because some drivers support only part of them.</summary>
+    private static List<BatteryPack> ReadWmiPacks()
+    {
+        var packs = new SortedDictionary<string, BatteryPack>(StringComparer.OrdinalIgnoreCase);
+        BatteryPack Get(string name)
+        {
+            if (!packs.TryGetValue(name, out var pack)) packs[name] = pack = new BatteryPack { InstanceName = name };
+            return pack;
+        }
+
+        ForEachWmi("SELECT * FROM BatteryStaticData", obj =>
+        {
+            var pack = Get(InstanceName(obj));
+            pack.DesignCapacityMwh = Positive(obj["DesignedCapacity"]);
+            pack.Name = obj["DeviceName"]?.ToString();
+            pack.Manufacturer = obj["ManufactureName"]?.ToString();
+            pack.SerialNumber = obj["SerialNumber"]?.ToString();
+        });
+        ForEachWmi("SELECT * FROM BatteryFullChargedCapacity", obj => Get(InstanceName(obj)).FullChargeCapacityMwh = Positive(obj["FullChargedCapacity"]));
+        // Batteries that do not count cycles report 0
+        ForEachWmi("SELECT * FROM BatteryCycleCount", obj => Get(InstanceName(obj)).CycleCount = (int?)Positive(obj["CycleCount"]));
+        ReadWmiStatus(Get);
+        return packs.Values.ToList();
+    }
+
+    private static void ReadWmiStatus(Func<string, BatteryPack?> find) => ForEachWmi("SELECT * FROM BatteryStatus", obj =>
+    {
+        if (find(InstanceName(obj)) is not { } pack) return;
+
+        pack.IsCharging = Flag(obj["Charging"]);
+        pack.IsDischarging = Flag(obj["Discharging"]);
+        pack.IsAcOnline = Flag(obj["PowerOnline"]);
+        pack.RemainingCapacityMwh = Positive(obj["RemainingCapacity"]);
+        pack.VoltageMillivolts = Positive(obj["Voltage"]);
+        // Windows reports the two directions separately, both as positive numbers
+        double? charge = Reading(obj["ChargeRate"]);
+        double? discharge = Reading(obj["DischargeRate"]);
+        pack.RateMilliwatts = discharge > 0 ? -discharge : charge ?? discharge;
+    });
+
+    private static void ForEachWmi(string query, Action<ManagementObject> read)
+    {
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(new ManagementScope(@"\\.\root\wmi"), new ObjectQuery(query));
+            using var collection = searcher.Get();
+            foreach (ManagementObject obj in collection) read(obj);
+        }
+        catch
+        {
+            // Not supported by this battery's driver: its readings stay "Not reported"
+        }
+    }
+
+    private static string InstanceName(ManagementObject obj) => obj["InstanceName"]?.ToString() ?? "battery";
+
+    private static bool? Flag(object? value) => value is null ? null : Convert.ToBoolean(value);
+
+    /// <summary>The driver reports 0xFFFFFFFF, or 0x80000000 for a rate, when it does not know a value.</summary>
+    internal static double? Reading(object? value)
+    {
+        if (value is null) return null;
+        double number = Convert.ToDouble(value);
+        return number is >= 0 and < 0x80000000 ? number : null;
+    }
+
+    internal static double? Positive(object? value) => Reading(value) is > 0 and var number ? number : null;
+
+    /// <summary>Win32_Battery: always present on laptops, but often without capacities. Also updates the status text of <paramref name="bat"/>.</summary>
+    private static List<BatteryPack> ReadCimPacks(BatteryInfo bat)
+    {
+        var packs = new List<BatteryPack>();
+        try
+        {
+            using var searcher = new ManagementObjectSearcher("SELECT * FROM Win32_Battery");
+            using var collection = searcher.Get();
+            foreach (ManagementObject obj in collection)
+            {
+                packs.Add(new BatteryPack
+                {
+                    Manufacturer = obj["Manufacturer"]?.ToString(),
+                    SerialNumber = obj["DeviceID"]?.ToString(),
+                    Chemistry = obj["Chemistry"] is { } chemistry ? DescribeChemistry(Convert.ToInt32(chemistry)) : null,
+                    DesignCapacityMwh = Positive(obj["DesignCapacity"]),
+                    FullChargeCapacityMwh = Positive(obj["FullChargeCapacity"])
+                });
+
+                // The status texts below are per battery; with several, the first one stands for the laptop
+                if (packs.Count > 1) continue;
+                if (obj["Name"]?.ToString() is { Length: > 0 } name) bat.DeviceName = name;
+                bat.ReportedChargePercentage ??= Reading(obj["EstimatedChargeRemaining"]) is <= 100 and var percent ? percent : null;
+                if (Positive(obj["EstimatedRunTime"]) is < 71155 and var minutes) bat.EstimatedRemainingRunTime = TimeSpan.FromMinutes(minutes);
+                if (obj["BatteryStatus"] is { } status) bat.BatteryStatusString = DescribeCimStatus(Convert.ToInt32(status));
+            }
+        }
+        catch
+        {
+            // Not available: the readings stay "Not reported"
+        }
+        return packs;
+    }
+
+    private static string? DescribeChemistry(int chemistry) => chemistry switch
+    {
+        1 => "Other",
+        3 => "Lead Acid",
+        4 => "Nickel Cadmium",
+        5 => "Nickel Metal Hydride",
+        6 => "Lithium-ion",
+        7 => "Zinc air",
+        8 => "Lithium Polymer",
+        _ => null
+    };
+
+    private static string DescribeCimStatus(int status) => status switch
+    {
+        1 => "Discharging",
+        2 => "Connected and charging",
+        3 => "Fully Charged",
+        4 => "Low",
+        5 => "Critical",
+        6 => "Charging",
+        7 => "Charging and High",
+        8 => "Charging and Low",
+        9 => "Charging and Critical",
+        10 => "Undefined",
+        11 => "Partially Charged",
+        _ => "Normal"
+    };
 
     private void ReadSystemPlatformInfo(SystemHardwareInfo sys)
     {
@@ -450,7 +314,7 @@ public class BatteryHardwareReader
                         6 => FormFactorRole.Desktop,
                         7 => FormFactorRole.Server,
                         8 => FormFactorRole.Tablet,
-                        _ => FormFactorRole.Desktop
+                        _ => FormFactorRole.Unknown
                     };
                 }
                 break;
@@ -484,7 +348,7 @@ public class BatteryHardwareReader
                         30 => "Tablet",
                         31 => "Convertible",
                         32 => "Detachable",
-                        _ => "Desktop Chassis"
+                        _ => sys.ChassisType
                     };
 
                     if (c == 9 || c == 10 || c == 14 || c == 30 || c == 31 || c == 32)
@@ -597,72 +461,50 @@ public class BatteryHardwareReader
         catch { }
     }
 
-    private void TryEnrichFromPowercfgXml(BatteryInfo info)
+    private static List<BatteryPack> ReadPowercfgPacks()
     {
+        string tempXmlPath = Path.Combine(Path.GetTempPath(), $"batterylens_probe_{Guid.NewGuid():N}.xml");
         try
         {
-            string tempXmlPath = Path.Combine(Path.GetTempPath(), $"batterylens_probe_{Guid.NewGuid():N}.xml");
             var psi = new ProcessStartInfo
             {
                 FileName = "powercfg",
                 Arguments = $"/batteryreport /output \"{tempXmlPath}\" /xml",
                 UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
+                CreateNoWindow = true
             };
 
             using var proc = Process.Start(psi);
-            if (proc != null)
-            {
-                proc.WaitForExit(4000);
-                if (File.Exists(tempXmlPath))
-                {
-                    try
-                    {
-                        var doc = XDocument.Load(tempXmlPath);
-                        var ns = doc.Root?.Name.Namespace ?? XNamespace.None;
-
-                        var batteryElem = doc.Descendants(ns + "Battery").FirstOrDefault();
-                        if (batteryElem != null)
-                        {
-                            var designCap = batteryElem.Element(ns + "DesignCapacity")?.Value;
-                            if (!string.IsNullOrEmpty(designCap) && double.TryParse(designCap, out double dc) && dc > 0)
-                            {
-                                info.DesignCapacityMwh = dc;
-                            }
-
-                            var fullCap = batteryElem.Element(ns + "FullChargeCapacity")?.Value;
-                            if (!string.IsNullOrEmpty(fullCap) && double.TryParse(fullCap, out double fc) && fc > 0)
-                            {
-                                info.FullChargeCapacityMwh = fc;
-                            }
-
-                            var cycleCount = batteryElem.Element(ns + "CycleCount")?.Value;
-                            if (!string.IsNullOrEmpty(cycleCount) && int.TryParse(cycleCount, out int cc))
-                            {
-                                info.CycleCount = cc;
-                            }
-
-                            var mfg = batteryElem.Element(ns + "Manufacturer")?.Value;
-                            if (!string.IsNullOrEmpty(mfg)) info.Manufacturer = mfg;
-
-                            var sn = batteryElem.Element(ns + "SerialNumber")?.Value;
-                            if (!string.IsNullOrEmpty(sn)) info.SerialNumber = sn;
-
-                            var chem = batteryElem.Element(ns + "Chemistry")?.Value;
-                            if (!string.IsNullOrEmpty(chem)) info.Chemistry = chem;
-                        }
-                    }
-                    finally
-                    {
-                        try { File.Delete(tempXmlPath); } catch { }
-                    }
-                }
-            }
+            if (proc is null || !proc.WaitForExit(4000) || !File.Exists(tempXmlPath)) return new List<BatteryPack>();
+            return ParsePowercfgReport(XDocument.Load(tempXmlPath));
         }
-        catch { }
+        catch
+        {
+            // powercfg is only a second source: without it the readings stay "Not reported"
+            return new List<BatteryPack>();
+        }
+        finally
+        {
+            try { File.Delete(tempXmlPath); } catch { }
+        }
     }
+
+    internal static List<BatteryPack> ParsePowercfgReport(XDocument report)
+    {
+        var ns = report.Root?.Name.Namespace ?? XNamespace.None;
+        return report.Descendants(ns + "Battery").Select(battery => new BatteryPack
+        {
+            Manufacturer = battery.Element(ns + "Manufacturer")?.Value,
+            SerialNumber = battery.Element(ns + "SerialNumber")?.Value,
+            Chemistry = battery.Element(ns + "Chemistry")?.Value,
+            DesignCapacityMwh = Number(battery, ns, "DesignCapacity"),
+            FullChargeCapacityMwh = Number(battery, ns, "FullChargeCapacity"),
+            CycleCount = (int?)Number(battery, ns, "CycleCount")
+        }).ToList();
+    }
+
+    private static double? Number(XElement battery, XNamespace ns, string name) =>
+        double.TryParse(battery.Element(ns + name)?.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? Positive(value) : null;
 
     public async Task<string> GenerateOfficialHtmlReportAsync()
     {

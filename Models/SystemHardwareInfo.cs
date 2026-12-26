@@ -17,8 +17,8 @@ public class SystemHardwareInfo
 {
     public string ComputerName { get; set; } = Environment.MachineName;
     public string Manufacturer { get; set; } = "Unknown Manufacturer";
-    public string Model { get; set; } = "Standard PC";
-    public FormFactorRole Role { get; set; } = FormFactorRole.Desktop;
+    public string Model { get; set; } = "Unknown Model";
+    public FormFactorRole Role { get; set; } = FormFactorRole.Unknown;
     public string RoleString => Role switch
     {
         FormFactorRole.Desktop => "Desktop Workstation / Tower",
@@ -27,33 +27,33 @@ public class SystemHardwareInfo
         FormFactorRole.Server => "Enterprise Server",
         FormFactorRole.Tablet => "Tablet / Convertible PC",
         FormFactorRole.VirtualMachine => "Virtual Machine",
-        _ => "Desktop System"
+        _ => "Computer (type not reported)"
     };
 
-    public string ChassisType { get; set; } = "Desktop Tower";
+    public string ChassisType { get; set; } = "Unknown";
     public bool IsDesktop => Role == FormFactorRole.Desktop || Role == FormFactorRole.Workstation || Role == FormFactorRole.Server;
     public bool IsLaptop => Role == FormFactorRole.Laptop || Role == FormFactorRole.Tablet;
 
     // Motherboard
-    public string MotherboardManufacturer { get; set; } = "Gigabyte Technology Co., Ltd.";
-    public string MotherboardProduct { get; set; } = "B760M DS3H AX";
+    public string MotherboardManufacturer { get; set; } = "Unknown";
+    public string MotherboardProduct { get; set; } = "Unknown";
 
     // Processor
-    public string ProcessorName { get; set; } = "Intel Core Processor";
-    public int ProcessorCores { get; set; } = 8;
-    public double ProcessorMaxGhz { get; set; } = 3.6;
-    public int CpuLoadPercentage { get; set; } = 10;
+    public string ProcessorName { get; set; } = "Unknown processor";
+    public int? ProcessorCores { get; set; }
+    public double? ProcessorMaxGhz { get; set; }
+    public int? CpuLoadPercentage { get; set; }
 
     // Memory & OS
-    public double TotalPhysicalMemoryGb { get; set; } = 32.0;
-    public string OsVersion { get; set; } = "Windows 11 (64-bit)";
+    public double? TotalPhysicalMemoryGb { get; set; }
+    public string OsVersion { get; set; } = "Unknown";
     public string BiosVersion { get; set; } = "N/A";
     public string BiosDate { get; set; } = "N/A";
 
     // Power Configuration
-    public string ActivePowerPlan { get; set; } = "Balanced";
-    public string PowerDeliverySource { get; set; } = "Direct AC Grid (110V - 240V Mains)";
-    public string PsuDescription { get; set; } = "ATX Desktop Power Supply (Continuous Wall AC Power)";
+    public string ActivePowerPlan { get; set; } = "Unknown";
+    public string PowerDeliverySource { get; set; } = "Unknown";
+    public string PsuDescription { get; set; } = "Not measured";
     public bool HasUpsBattery { get; set; } = false;
     public string UpsDescription { get; set; } = "No USB/HID Uninterruptible Power Supply (UPS) detected";
 }

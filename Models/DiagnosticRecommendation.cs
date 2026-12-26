@@ -30,7 +30,11 @@ public class DiagnosticRecommendation
     public string Headline { get; set; } = "Battery Health is Optimal";
     public string Subtitle { get; set; } = "No hardware replacement is currently needed.";
     public string SummaryText { get; set; } = string.Empty;
-    public int ConfidenceScore { get; set; } = 95;
+
+    /// <summary>What the verdict rests on: how many of the readings it uses did Windows report.</summary>
+    public int ReadingsReported { get; set; }
+    public int ReadingsExpected { get; set; }
+    public List<string> MissingReadings { get; set; } = new();
 
     public ComponentVerdict ChargerVerdict { get; set; } = new();
     public ComponentVerdict BatteryVerdict { get; set; } = new();

@@ -236,9 +236,9 @@
                                             <TextBlock Text="{Binding Recommendation.Subtitle}" FontSize="14" Foreground="{DynamicResource TextSecondary}" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                             <TextBlock Text="{Binding Recommendation.SummaryText}" Style="{StaticResource Muted}" Margin="0,16,0,0"/>
                                         </StackPanel>
-                                        <StackPanel Grid.Column="1" Margin="32,0,0,0" HorizontalAlignment="Right" VerticalAlignment="Top">
-                                            <TextBlock Text="{Binding Recommendation.ConfidenceScore, StringFormat='{}{0}%'}" FontSize="30" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Right"/>
-                                            <TextBlock Text="confidence" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
+                                        <StackPanel Grid.Column="1" Margin="32,0,0,0" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="{Binding HasPhysicalBattery, Converter={StaticResource BoolToVisConverter}}">
+                                            <TextBlock FontSize="30" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Right"><Run Text="{Binding Recommendation.ReadingsReported, Mode=OneWay}"/>/<Run Text="{Binding Recommendation.ReadingsExpected, Mode=OneWay}"/></TextBlock>
+                                            <TextBlock Text="readings reported" Style="{StaticResource Label}" HorizontalAlignment="Right"/>
                                         </StackPanel>
                                     </Grid>
                                 </Border>
@@ -288,10 +288,10 @@
                                         <Grid Margin="0,0,0,14">
                                             <TextBlock Text="Battery health" Style="{StaticResource SectionTitle}"/>
                                             <TextBlock HorizontalAlignment="Right" FontSize="15" FontWeight="SemiBold"
-                                                       Text="{Binding Battery.HealthPercentage, StringFormat='{}{0:F0}% of original capacity'}"
+                                                       Text="{Binding Battery.HealthPercentage, StringFormat='{}{0:F0}% of original capacity', TargetNullValue='Not reported'}"
                                                        Foreground="{Binding Battery.HealthPercentage, Converter={StaticResource HealthToBrushConverter}}"/>
                                         </Grid>
-                                        <Border Height="12" CornerRadius="6" Background="{DynamicResource SurfaceSunken}" ClipToBounds="True">
+                                        <Border Height="12" CornerRadius="6" Background="{DynamicResource SurfaceSunken}" ClipToBounds="True" Visibility="{Binding Battery.HasHealth, Converter={StaticResource BoolToVisConverter}}">
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="{Binding Battery.HealthPercentage, Converter={StaticResource DoubleToStarGridLengthConverter}}"/>
@@ -303,19 +303,19 @@
                                         <UniformGrid Columns="4" Margin="0,20,0,0">
                                             <StackPanel>
                                                 <TextBlock Text="Charge" Style="{StaticResource Label}"/>
-                                                <TextBlock Text="{Binding Battery.ChargePercentage, StringFormat='{}{0:F0}%'}" Style="{StaticResource StatValue}"/>
+                                                <TextBlock Text="{Binding Battery.ChargePercentage, StringFormat='{}{0:F0}%', TargetNullValue='Not reported'}" Style="{StaticResource StatValue}"/>
                                             </StackPanel>
                                             <StackPanel>
                                                 <TextBlock Text="Cycles" Style="{StaticResource Label}"/>
-                                                <TextBlock Text="{Binding Battery.CycleCount}" Style="{StaticResource StatValue}"/>
+                                                <TextBlock Text="{Binding Battery.CycleCount, TargetNullValue='Not reported'}" Style="{StaticResource StatValue}"/>
                                             </StackPanel>
                                             <StackPanel>
                                                 <TextBlock Text="Usable capacity" Style="{StaticResource Label}"/>
-                                                <TextBlock Text="{Binding Battery.FullChargeCapacityMwh, StringFormat='{}{0:N0} mWh'}" Style="{StaticResource StatValue}"/>
+                                                <TextBlock Text="{Binding Battery.FullChargeCapacityMwh, StringFormat='{}{0:N0} mWh', TargetNullValue='Not reported'}" Style="{StaticResource StatValue}"/>
                                             </StackPanel>
                                             <StackPanel>
                                                 <TextBlock Text="Original capacity" Style="{StaticResource Label}"/>
-                                                <TextBlock Text="{Binding Battery.DesignCapacityMwh, StringFormat='{}{0:N0} mWh'}" Style="{StaticResource StatValue}"/>
+                                                <TextBlock Text="{Binding Battery.DesignCapacityMwh, StringFormat='{}{0:N0} mWh', TargetNullValue='Not reported'}" Style="{StaticResource StatValue}"/>
                                             </StackPanel>
                                         </UniformGrid>
                                     </StackPanel>
@@ -335,11 +335,11 @@
                                             </StackPanel>
                                             <StackPanel Margin="0,0,16,0">
                                                 <TextBlock Text="Processor" Style="{StaticResource Label}"/>
-                                                <TextBlock Text="{Binding SystemInfo.ProcessorCores, StringFormat='{}{0} cores'}" Style="{StaticResource StatValue}" FontSize="16"/>
+                                                <TextBlock Text="{Binding SystemInfo.ProcessorCores, StringFormat='{}{0} cores', TargetNullValue='Not reported'}" Style="{StaticResource StatValue}" FontSize="16"/>
                                             </StackPanel>
                                             <StackPanel Margin="0,0,16,0">
                                                 <TextBlock Text="Memory" Style="{StaticResource Label}"/>
-                                                <TextBlock Text="{Binding SystemInfo.TotalPhysicalMemoryGb, StringFormat='{}{0:F0} GB'}" Style="{StaticResource StatValue}" FontSize="16"/>
+                                                <TextBlock Text="{Binding SystemInfo.TotalPhysicalMemoryGb, StringFormat='{}{0:F0} GB', TargetNullValue='Not reported'}" Style="{StaticResource StatValue}" FontSize="16"/>
                                             </StackPanel>
                                             <StackPanel>
                                                 <TextBlock Text="Power plan" Style="{StaticResource Label}"/>
@@ -444,6 +444,7 @@
                                         <StackPanel Margin="0,0,24,18">
                                             <TextBlock Text="Computer" Style="{StaticResource Label}"/>
                                             <TextBlock Style="{StaticResource KvValue}" Text="{Binding SystemInfo.ComputerName}"/>
+                                            <CheckBox Content="Include this name in exported reports" IsChecked="{Binding IncludeComputerNameInReport}" Margin="0,8,0,0" Foreground="{DynamicResource TextPrimary}"/>
                                         </StackPanel>
                                         <StackPanel Margin="0,0,0,18">
                                             <TextBlock Text="Manufacturer and model" Style="{StaticResource Label}"/>
@@ -462,7 +463,7 @@
                                         <StackPanel Margin="0,0,24,18">
                                             <TextBlock Text="Memory" Style="{StaticResource Label}"/>
                                             <TextBlock Style="{StaticResource KvValue}">
-                                                <Run Text="{Binding SystemInfo.TotalPhysicalMemoryGb, StringFormat='{}{0:F0} GB', Mode=OneWay}"/> · <Run Text="{Binding SystemInfo.ProcessorCores, StringFormat='{}{0} cores', Mode=OneWay}"/>
+                                                <Run Text="{Binding SystemInfo.TotalPhysicalMemoryGb, StringFormat='{}{0:F0} GB', TargetNullValue='Not reported', Mode=OneWay}"/> · <Run Text="{Binding SystemInfo.ProcessorCores, StringFormat='{}{0} cores', TargetNullValue='Not reported', Mode=OneWay}"/>
                                             </TextBlock>
                                         </StackPanel>
                                         <StackPanel Margin="0,0,0,18">

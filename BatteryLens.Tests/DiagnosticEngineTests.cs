@@ -34,7 +34,7 @@ public class DiagnosticEngineTests
         Assert.False(rec.ChargerVerdict.RequiresReplacement);
         Assert.False(rec.BatteryVerdict.RequiresReplacement);
         Assert.False(rec.PcVerdict.RequiresReplacement);
-        Assert.True(rec.ConfidenceScore >= 90);
+        Assert.Equal(rec.ReadingsExpected, rec.ReadingsReported);
     }
 
     [Fact]
@@ -76,6 +76,7 @@ public class DiagnosticEngineTests
             IsAcOnline = true, // Plugged in
             IsCharging = false,
             IsDischarging = true, // But draining!
+            AcDrainReadings = DiagnosticEngine.ConfirmedDrainReadings,
             ChargeRateMilliwatts = 0,
             VoltageMillivolts = 10800
         };
@@ -120,7 +121,7 @@ public class DiagnosticEngineTests
             HasPhysicalBattery = false
         };
 
-        var rec = _engine.Analyze(battery);
+        var rec = _engine.Analyze(battery, new SystemHardwareInfo { Role = FormFactorRole.Desktop });
 
         Assert.Equal(DiagnosticVerdict.NoBatteryDetected, rec.Verdict);
         Assert.False(rec.BatteryVerdict.RequiresReplacement);
